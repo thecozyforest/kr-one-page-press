@@ -11,7 +11,7 @@
     if (!googleScript?.run) { reject(Error('제출 서버를 연결하지 못했습니다.')); return; }
     googleScript.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args);
   });
-  let teacher = null, studentInfo = null, busy = false, timer = null, studentSending = false;
+  let teacher = null, studentInfo = null, busy = false, changingOrder = false, timer = null, studentSending = false;
   let studentSubmissionId = id();
 
   function setMode(role) {
@@ -61,6 +61,9 @@
   function setBusy(flag) {
     busy = flag;
     ['refreshRoom','toggleAccept','deleteRoom'].forEach(k=>$(k).disabled=flag);
+    $('printBook').disabled=changingOrder||!pages.length;
+    $('saveBook').disabled=changingOrder||!pages.length;
+    $('contents').querySelectorAll('[data-to]').forEach(node => node.disabled=flag);
     $('contents').querySelectorAll('[data-a=up], [data-a=down]').forEach(b=>{
       const i=Number(b.dataset.i);
       b.disabled=flag || (b.dataset.a==='up' ? i===0 : i===pages.length-1);
@@ -107,7 +110,7 @@
         li.querySelector('.miniactions').append(label);
       });
     }
-    printTop.disabled=!pages.length;
+    if ($('printBook').parentElement !== $('teacherSync')) $('teacherSync').prepend($('printBook'),$('saveBook'));
     setBusy(busy);
   }
   function applySnapshot(snapshot) {
@@ -177,7 +180,7 @@
     if(!teacher||busy||i+step<0||i+step>=pages.length)return;
     const before=keys(), desired=before.slice();
     const moved=desired.splice(i,1)[0];desired.splice(i+step,0,moved);
-    setBusy(true);$('syncStatus').textContent='차례를 저장하고 있습니다…';
+    changingOrder=true;setBusy(true);$('syncStatus').textContent='차례를 저장하고 있습니다…';
     try {
       let result=await rpc('setBookOrder',teacher.room,teacher.key,teacher.version,desired);
       if(!result?.ok) {
@@ -192,9 +195,9 @@
       }
       const byId=new Map(pages.map(p=>[p.id,p]));
       pages=desired.map(k=>byId.get(k));teacher.pages=pages;teacher.version=result.version;
-      teacherDisplay();$('syncStatus').textContent='문집 차례를 저장했습니다.';
+      sel=moved;teacherDisplay();$('syncStatus').textContent='문집 차례를 저장했습니다.';
     } catch(err){$('syncStatus').textContent=message(err,'차례 저장을 확인하지 못했습니다. 새로고침한 뒤 다시 시도하세요.');}
-    finally{setBusy(false);}
+    finally{changingOrder=false;setBusy(false);}
   }
   function printableDocument() {
     paper();
@@ -242,7 +245,6 @@
     window.setTimeout(()=>URL.revokeObjectURL(url),180000);
     $('syncStatus').textContent='원고, 표지, 차례를 담은 인쇄 창을 열었습니다.';
   };
-  $('printTop').onclick=()=>$('printBook').click();
   $('contents').onchange=e=>{
     const select=e.target.closest('select[data-to]');if(!teacher||!select)return;
     const current=Number(select.dataset.to),target=Number(select.value);
