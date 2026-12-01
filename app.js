@@ -20,12 +20,14 @@ let draft=empty();
 let pages=[];
 let bookTitle='우리 반 문집';
 let mode='writer', sel=null, photoRequest=0, sessionGeneration=0, draftRequest=0, importRequest=0;
+let photoLoading=false;
+const photoLimit=()=>window.BOOK_ROOM?.mode==='student'?160000:650000;
 const demoCover={prose:'산문',poem:'시',photo:'사진 에세이'};
 function sheet(p,n){
  const design=Object.hasOwn(demoCover,p.layout)?p.layout:'prose';
  const emptyPage=!p.title.trim()&&!p.body.trim()&&!p.photo;
  const title=emptyPage?'한 쪽의 시작':p.title||'제목 없는 글';
- const content=emptyPage?'<div class="illustration"><img src="./woodcut.png" alt=""></div><p class="empty-line">첫 문장을 쓰면 이 지면에 담깁니다.</p>':'<p class="body-copy">'+esc(p.body)+'</p>';
+ const content=emptyPage?'<div class="illustration"><img src="'+esc($('woodcut').src)+'" alt=""></div><p class="empty-line">첫 문장을 쓰면 이 지면에 담깁니다.</p>':'<p class="body-copy">'+esc(p.body)+'</p>';
  const picture=p.photo?'<figure><img alt="'+esc(p.caption||'원고 사진')+'" src="'+esc(p.photo)+'">'+(p.caption?'<figcaption>'+esc(p.caption)+'</figcaption>':'')+'</figure>':'';
  return '<article class="print-sheet layout-'+design+'"><div class="paper-name"><span>한 쪽 문집</span><span>'+demoCover[design]+'</span></div><h2>'+esc(title)+'</h2>'+(!emptyPage?'<div class="byline">'+esc(p.author||'무기명')+'</div>':'')+(design==='photo'?picture+content:content+picture)+'<div class="folio">'+String(n).padStart(2,'0')+'</div></article>';
 }
@@ -38,9 +40,9 @@ $('layout').addEventListener('change',()=>{draft.layout=$('layout').value;previe
 function draftOK(){const err=check(draft);if(err){say(err);return false;}return true;}
 function switchTo(m){mode=m;const w=m==='writer';$('writePane').hidden=!w;$('bindPane').hidden=w;$('tabWrite').setAttribute('aria-pressed',String(w));$('tabBind').setAttribute('aria-pressed',String(!w));say('');if(!w)renderBind();}
 $('tabWrite').onclick=()=>switchTo('writer');$('tabBind').onclick=()=>switchTo('teacher');
-function replaceDraft(p){if((draft.title||draft.body||draft.photo)&&!confirm('현재 원고를 바꿀까요? 보관할 원고는 먼저 내려받으세요.'))return;photoRequest++;draftRequest++;draft={...empty(),...p};form();say('원고를 열었습니다.');}
+function replaceDraft(p){if((draft.title||draft.body||draft.photo)&&!confirm('현재 원고를 바꿀까요? 보관할 원고는 먼저 내려받으세요.'))return;photoRequest++;photoLoading=false;draftRequest++;draft={...empty(),...p};form();say('원고를 열었습니다.');}
 $('blank').onclick=()=>replaceDraft({});$('example').onclick=()=>replaceDraft(demos[0]);
-$('removePhoto').onclick=()=>{photoRequest++;draft.photo='';draft.caption='';form();say('사진을 뺐습니다.');};
+$('removePhoto').onclick=()=>{photoRequest++;photoLoading=false;draft.photo='';draft.caption='';form();say('사진을 뺐습니다.');};
 // Decode the selected raster and export new pixels only, including when an old JSON page is imported.
 async function cleanPhoto(blob) {
  const bytes=new Uint8Array(await blob.slice(0,12).arrayBuffer());
@@ -52,24 +54,27 @@ async function cleanPhoto(blob) {
  try{
   const im=new Image();im.src=url;await im.decode();
   if(!im.naturalWidth||!im.naturalHeight)throw Error('사진 크기');
-  const scale=Math.min(1,840/Math.max(im.naturalWidth,im.naturalHeight));
   const canvas=document.createElement('canvas');
-  canvas.width=Math.max(1,Math.round(im.naturalWidth*scale));canvas.height=Math.max(1,Math.round(im.naturalHeight*scale));
-  const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
-  ctx.drawImage(im,0,0,canvas.width,canvas.height);
-  const pic=canvas.toDataURL('image/jpeg',.72);
-  if(!pic.startsWith('data:image/jpeg;base64,')||pic.length>650000)throw Error('사진 용량');
-  return pic;
+  for(const edge of [840,720,580,460,360]) {
+   const scale=Math.min(1,edge/Math.max(im.naturalWidth,im.naturalHeight));
+   canvas.width=Math.max(1,Math.round(im.naturalWidth*scale));canvas.height=Math.max(1,Math.round(im.naturalHeight*scale));
+   const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+   ctx.drawImage(im,0,0,canvas.width,canvas.height);
+   const pic=canvas.toDataURL('image/jpeg',.72);
+   if(pic.startsWith('data:image/jpeg;base64,')&&pic.length<=photoLimit())return pic;
+  }
+  throw Error('사진 용량');
  }finally{URL.revokeObjectURL(url);}
 }
 $('photoFile').onchange=async e=>{
  const ticket=++photoRequest, input=e.target, file=input.files[0];input.value='';
- if(!file)return;
+ photoLoading=false;if(!file)return;
  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>20*1024*1024){say('20MB 이하의 JPG, PNG 또는 WebP 사진을 골라 주세요.');return;}
- try{
+ photoLoading=true;try{
   const pic=await cleanPhoto(file);if(ticket!==photoRequest)return;
   draft.photo=pic;preview();say('사진의 부가정보를 제거해 넣었습니다. 사진 설명을 적어 주세요.');
  }catch{if(ticket===photoRequest)say('사진을 읽을 수 없습니다. 작은 이미지로 다시 골라 주세요.');}
+ finally{if(ticket===photoRequest)photoLoading=false;}
 };
 function put(p){const at=pages.findIndex(q=>q.id===p.id);if(at<0)pages.push({...p});else pages[at]={...p};}
 $('exportPage').onclick=()=>{if(draftOK()){dl('문집_한쪽원고.json',{format:'korean-class-page-v1',page:draft});say('학생 원고 파일을 내려받았습니다.');}};
@@ -129,14 +134,24 @@ $('imports').onchange=async e=>{
 };
 $('saveBook').onclick=()=>dl('문집_합본.json',{format:'korean-class-book-v1',title:bookTitle,pages});
 function blankSession(){
- sessionGeneration++;photoRequest++;draftRequest++;importRequest++;draft=empty();pages=[];sel=null;bookTitle='우리 반 문집';$('bookTitle').value=bookTitle;
+ sessionGeneration++;photoRequest++;photoLoading=false;draftRequest++;importRequest++;draft=empty();pages=[];sel=null;bookTitle='우리 반 문집';$('bookTitle').value=bookTitle;
  $('openDraft').value='';$('imports').value='';$('paper').replaceChildren();form();renderBind();switchTo('writer');
 }
 $('clearSession').onclick=()=>{
  if(!confirm('화면에 있는 원고와 문집을 모두 비울까요? 필요한 결과물은 먼저 파일로 보관하세요.'))return;
  blankSession();say('화면의 원고와 문집을 비웠습니다.');
 };
-function paper(){if(mode==='writer')$('paper').innerHTML=sheet(draft,1);else $('paper').innerHTML='<div class="cover"><h1>'+esc(bookTitle.trim()||'우리 반 문집')+'</h1><h2>차례</h2><ol>'+pages.map((p,i)=>'<li>'+esc(p.title)+' · '+esc(p.author||'무기명')+' · '+(i+1)+'쪽</li>').join('')+'</ol></div>'+pages.map((p,i)=>sheet(p,i+1)).join('');}
+function paper() {
+ const role=document.body.dataset.bookMode;
+ if(role&&!['student','teacher'].includes(role)) { $('paper').replaceChildren();return; }
+ if(mode==='writer') { $('paper').innerHTML=sheet(draft,1);return; }
+ const cuts=[];
+ for(let first=0;first<pages.length;first+=14) {
+  const rows=pages.slice(first,first+14).map((p,j)=>'<li>'+esc(p.title)+' · '+esc(p.author||'무기명')+' · '+(first+j+1)+'쪽</li>').join('');
+  cuts.push('<div class="cover"><h1>'+esc(bookTitle.trim()||'우리 반 문집')+'</h1><h2>'+(first?'차례 (계속)':'차례')+'</h2><ol start="'+(first+1)+'">'+rows+'</ol></div>');
+ }
+ $('paper').innerHTML=cuts.join('')+pages.map((p,i)=>sheet(p,i+1)).join('');
+}
 $('proof').onclick=()=>{if(draftOK()){paper();window.print();}};$('printBook').onclick=()=>{if(pages.length){paper();window.print();}};window.addEventListener('beforeprint',paper);form();renderBind();
 
 document.querySelector('.brand').onclick=e=>{e.preventDefault();switchTo('writer');$('title').focus();};
