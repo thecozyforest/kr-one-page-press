@@ -61,7 +61,7 @@
   function setBusy(flag) {
     busy = flag;
     ['refreshRoom','toggleAccept','deleteRoom'].forEach(k=>$(k).disabled=flag);
-    $('printBook').disabled=changingOrder||!pages.length;
+    $('printBook').disabled=flag||(!pages.length&&!teacher?.accepting);
     $('saveBook').disabled=changingOrder||!pages.length;
     $('contents').querySelectorAll('[data-to]').forEach(node => node.disabled=flag);
     $('contents').querySelectorAll('[data-a=up], [data-a=down]').forEach(b=>{
@@ -81,7 +81,7 @@
     $('toggleAccept').textContent='제출 마감';
     $('toggleAccept').hidden=!teacher.accepting;
     const until=dateLabel(teacher.expiresAt);
-    $('manageExpiry').textContent=(until?until+'까지 보관합니다. ':'')+'마감하면 추가 제출이 끝납니다. 제출함을 삭제하면 원고도 함께 지워집니다.';
+    $('manageExpiry').textContent=(until?'만료일은 '+until+'입니다. ':'')+'만료되면 제출함을 열 수 없고 원고는 이후 정기 정리 때 삭제됩니다. 먼저 마감하거나 삭제할 수도 있습니다.';
     bookTitle=teacher.title; $('bookTitle').value=bookTitle;
     $('bookTitle').closest('label').hidden=true;
     $('imports').closest('label').hidden=true; $('addHere').hidden=true;
@@ -218,17 +218,33 @@
     return URL.createObjectURL(new Blob(['<!doctype html>\n',doc.documentElement.outerHTML],{type:'text/html;charset=utf-8'}));
   }
   const originalPrint=$('printBook').onclick;
-  $('printBook').onclick=()=>{
+  $('printBook').onclick=async()=>{
     if(!teacher){originalPrint();return;}
-    if(!pages.length)return;
-    const url=printableDocument();
+    if(busy)return;
     const win=window.open('about:blank','_blank');
     if(!win){
-      URL.revokeObjectURL(url);
       $('syncStatus').textContent='인쇄 창을 열 수 없습니다. 이 사이트의 팝업을 허용하고 다시 눌러 주세요.';return;
     }
-    win.opener=null;
-    win.location.replace(url);
+    setBusy(true);
+    let url;
+    try {
+      win.opener=null;
+      win.document.title='문집 인쇄 준비';
+      win.document.body.textContent='반 제출함에서 최신 원고와 차례를 확인하고 있습니다…';
+      $('syncStatus').textContent='인쇄할 최신 원고와 차례를 확인하고 있습니다…';
+      await readLatest();
+      if(win.closed){$('syncStatus').textContent='인쇄 창을 닫았습니다.';return;}
+      if(!pages.length){
+        win.close();$('syncStatus').textContent='아직 제출된 원고가 없습니다. 첫 원고가 도착하면 인쇄할 수 있습니다.';return;
+      }
+      url=printableDocument();
+      win.location.replace(url);
+    } catch(e){
+      if(url)URL.revokeObjectURL(url);
+      if(!win.closed)win.close();
+      $('syncStatus').textContent='최신 원고를 확인해 인쇄할 수 없습니다. 화면의 원고는 그대로입니다. 연결을 확인한 뒤 다시 눌러 주세요.';
+      return;
+    } finally {setBusy(false);}
     const stopAt=Date.now()+30000;
     const ready=setInterval(async()=>{
       if(win.closed||Date.now()>stopAt){clearInterval(ready);URL.revokeObjectURL(url);return;}
@@ -243,7 +259,7 @@
       } catch {}
     },100);
     window.setTimeout(()=>URL.revokeObjectURL(url),180000);
-    $('syncStatus').textContent='원고, 표지, 차례를 담은 인쇄 창을 열었습니다.';
+    $('syncStatus').textContent='최신 원고 '+pages.length+'편과 표지·차례를 인쇄 창에 담았습니다.';
   };
   $('contents').onchange=e=>{
     const select=e.target.closest('select[data-to]');if(!teacher||!select)return;
@@ -286,7 +302,7 @@
       studentInfo=info;mode='writer';setMode('student');
       $('writerHeading').textContent=info.title;
       $('writerHelp').textContent=info.className+' · 한 쪽을 완성한 뒤 선생님께 제출하세요.';
-      $('submitNote').textContent='필명은 선택입니다. 원고는 운영 계정의 비공개 공간에 최대 30일 보관되며 선생님이 문집에 싣습니다.';
+      $('submitNote').textContent='필명은 선택입니다. 원고는 비공개로 제출되며 선생님이 문집에 싣습니다. 제출함은 개설 30일 후 만료되며 원고는 이후 자동 삭제됩니다.';
     }catch(e){unavailable(message(e,'제출함을 열 수 없습니다. 학생용 링크와 보관 기간을 확인해 주세요.'),startStudent);}
   }
   function lockStudentForm(locked) {
